@@ -1,0 +1,179 @@
+---
+title: "Analisis Komprehensif Pendapatan Rental Sakila Berdasarkan Kategori Film"
+author: "Afika Desta Sabrina - M0725056"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(DBI)
+library(odbc)
+library(ggplot2)
+library(dplyr)
+library(scales)
+library(knitr)
+```
+
+<style>
+  body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    color: #2c3e50;
+    text-align: justify;
+  }
+  h1, h2, h3 {
+    color: #2980b9;
+    border-bottom: 2px solid #bdc3c7;
+    padding-bottom: 5px;
+  }
+  .highlight-box {
+    background-color: #e8f8f5;
+    border-left: 5px solid #1abc9c;
+    padding: 15px;
+    margin: 20px 0;
+    border-radius: 4px;
+    font-size: 1.1em;
+  }
+  .conclusion {
+    background-color: #fcf3cf;
+    border: 1px solid #f1c40f;
+    padding: 15px;
+    border-radius: 5px;
+  }
+</style>
+
+
+## 1. Pendahuluan
+
+<div class="highlight-box">
+  <strong>Deskripsi Insight:</strong> Laporan ini menganalisis kategori (genre) film yang menghasilkan pendapatan tertinggi bagi toko rental Sakila. Insight ini bertujuan untuk memberikan rekomendasi strategis terkait pengadaan inventaris film di masa mendatang agar lebih difokuskan pada kategori yang paling menguntungkan.
+</div>
+
+Formula yang digunakan untuk mendukung analisis korelasi dan rata-rata dalam laporan ini yaitu sebagai berikut: 
+
+- Total Pendapatan ($TR_c$):
+$$TR_c = \sum_{i=1}^{n} P_{c,i}$$
+
+- Rata-rata Nilai Transaksi Per Sewa ($\bar{P}_c$):
+$$\bar{P}_c = \frac{TR_c}{n_c}$$
+
+Keterangan:
+
+- $P_{c,i}$ adalah nominal pembayaran (*payment amount*) ke-$i$ pada kategori $c$.
+
+- $n_c$ adalah total jumlah transaksi pada kategori $c$.
+
+
+## 2. Persiapan Data
+
+```{r koneksidata}
+
+con <- DBI::dbConnect(odbc::odbc(),
+
+Driver = "MySQL ODBC 8.0 ANSI Driver",
+
+Server = "127.0.0.1",
+
+Database = "sakila",
+
+UID = "root",
+
+PWD = "Yutayuta11", 
+
+Port = 3306)
+
+
+query <- "
+  SELECT 
+    c.name AS category_name, 
+    SUM(p.amount) AS total_revenue,
+    COUNT(r.rental_id) AS rental_count,
+    AVG(p.amount) AS avg_payment
+  FROM category c
+  JOIN film_category fc ON c.category_id = fc.category_id
+  JOIN inventory i ON fc.film_id = i.film_id
+  JOIN rental r ON i.inventory_id = r.inventory_id
+  JOIN payment p ON r.rental_id = p.rental_id
+  GROUP BY c.name
+  ORDER BY total_revenue DESC;
+"
+
+revenue_data <- dbGetQuery(con, query)
+revenue_data
+
+```
+
+
+## 3. Visualisasi Data
+
+### Visualisasi 1: Lollipop Chart (Performa Total Pendapatan)
+
+Lollipop chart ini menggantikan fungsi diagram batang untuk penyajian peringkat pendapatan secara berurutan dari yang tertinggi hingga terendah.
+
+```{r}
+ggplot(revenue_data, aes(x = reorder(category_name, total_revenue), y = total_revenue)) +
+  geom_segment(aes(xend = reorder(category_name, total_revenue), yend = 0), color = "slategray3", size = 1.2) +
+  geom_point(color = "slategray4", size = 4) +
+  geom_text(aes(label = dollar(total_revenue)), hjust = -0.2, size = 3, fontface = "bold") +
+  coord_flip() +
+  scale_y_continuous(labels = dollar_format(), expand = expansion(mult = c(0, 0.15))) +
+  labs(
+    title = "Peringkat Total Pendapatan Berdasarkan Kategori Film",
+    x = "Kategori Film",
+    y = "Total Pendapatan (USD)"
+  ) +
+  theme_minimal() +
+  theme(axis.text.y = element_text(face = "bold"))
+```
+
+### Visualisasi 2: Scatter Plot dengan Tren Linear (Analisis Driver Pendapatan)
+
+Grafik ini menggambarkan posisi setiap kategori berdasarkan hubungan antara jumlah film yang disewa dengan uang yang dihasilkan, membantu mengidentifikasi apakah pendapatan didorong oleh volume atau harga.
+
+```{r}
+ggplot(revenue_data, aes(x = rental_count, y = total_revenue, label = category_name)) +
+  geom_point(color = "cornsilk3", size = 4, alpha = 0.7) +
+  geom_smooth(method = "lm", color = "darkolivegreen", linetype = "dashed", se = FALSE) +
+  geom_text(vjust = -1, size = 3, fontface = "bold", check_overlap = TRUE) +
+  scale_x_continuous(labels = comma_format()) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(
+    title = "Korelasi Antara Volume Rental dan Total Pendapatan",
+    subtitle = "Mendeteksi Kategori Driver Finansial Utama",
+    x = "Total Volume Transaksi Sewa (Kali)",
+    y = "Total Pendapatan (USD)"
+  ) +
+  theme_minimal()
+```
+
+### Visualisasi 3: Bar Chart Rata-rata Nilai Transaksi (Analisis Nilai Jual)
+
+Grafik ini menyajikan rata-rata pengeluaran per transaksi untuk melihat genre mana yang memiliki nilai jual rata-rata tertinggi per satu kali sewa.
+
+```{r}
+ggplot(revenue_data, aes(x = reorder(category_name, avg_payment), y = avg_payment)) +
+  geom_col(fill = "darkslategray", width = 0.8) +
+  geom_text(aes(label = paste0("$", round(avg_payment, 2))), hjust = 1.5, color = "ivory", fontface = "bold", size = 3) +
+  coord_flip() +
+  labs(
+    title = "Rata-rata Nilai Pembayaran Per Transaksi Rental",
+    x = "Kategori Film",
+    y = "Rata-rata Pengeluaran Per Rental (USD)"
+  ) +
+  theme_minimal() +
+  theme(axis.text.y = element_text(face = "bold"))
+```
+
+## 4. Interpretasi Hasil Analisis Mendalam
+
+### - Analisis Pola Linieritas (Driver Utama):
+
+Berdasarkan Visualisasi 2 (Scatter Plot), terdapat hubungan linear positif yang sangat kuat antara jumlah rental dan pendapatan. Ini menandakan bahwa profitabilitas Sakila sepenuhnya digerakkan oleh Volume (seberapa sering film disewa), bukan karena harga sewa per kategori di-markup menjadi mahal.
+
+### - Kategori Efisiensi Tinggi: 
+
+Jika melihat Visualisasi 3, rentang rata-rata harga sewa antar-kategori sangat tipis dan homogen (berkisar antara $4.1 hingga $4.3). Namun, kategori Sports dan Sci-Fi mampu memuncaki pendapatan (Visualisasi 1) karena frekuensi sewanya yang masif, bukan karena harga per judulnya lebih premium.
+
+### - Rekomendasi Bisnis Terarah: 
+Karena harga per sewa relatif seragam di semua genre, memotong harga (discounting) pada kategori yang tidak laku (seperti Travel) tidak akan efektif meningkatkan laba secara drastis. Strategi terbaik bagi manajemen Sakila adalah mengalihkan ruang penyimpanan fisik (gudang/rak) film-film bergenre rendah untuk diisi oleh variasi judul baru dari kategori Sports, Sci-Fi, dan Animation guna memanen volume sewa yang lebih tinggi.
